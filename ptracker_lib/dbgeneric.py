@@ -672,8 +672,9 @@ class GenericBackend(DbSchemata):
                 cur = CursorDebug(cursor)
                 cur.execute("DROP TABLE IF EXISTS BestLapTimeHelper")
                 carMapping = self.carMapping(cur)
-                carValues = valueListToDict(cars, 'selected_cars', locals())
-                lapValidVals = valueListToDict(valid, 'selected_valid', locals())
+                lapBindings = {}
+                carValues = valueListToDict(cars, 'selected_cars', lapBindings)
+                lapValidVals = valueListToDict(valid, 'selected_valid', lapBindings)
                 try:
                     time_from = minSessionStartTime[0]
                     time_to = minSessionStartTime[1]
@@ -761,7 +762,9 @@ class GenericBackend(DbSchemata):
                             Lap.PlayerInSessionId IN (%(stmt_select_loi)s)
                         %(group_by_clause)s
                 """ % locals()
-                cur.execute(stmt, locals())
+                lapExecuteBindings = locals().copy()
+                lapExecuteBindings.update(lapBindings)
+                cur.execute(stmt, lapExecuteBindings)
                 proft = prof("ls create bestlaptimehelper", proft)
                 totalNumLaps = cur.execute("SELECT COUNT(*) FROM BestLapTimeHelper").fetchone()[0]
                 if limitOffset is None:
@@ -781,12 +784,14 @@ class GenericBackend(DbSchemata):
                 fastestLap = 0
                 if not lapIdOnly:
                     # get best server laps
+                    lapExecuteBindings = locals().copy()
+                    lapExecuteBindings.update(lapBindings)
                     cur.execute("""
                         SELECT Car, MIN(LapTime) AS LapTime
                         FROM Lap NATURAL JOIN PlayerInSession NATURAL JOIN Session NATURAL JOIN Tracks NATURAL JOIN Cars NATURAL JOIN Players
                         WHERE Track=:track AND Car IN (%(carValues)s) AND ArtInt=:artint AND Valid IN (%(lapValidVals)s)
                         GROUP BY Car
-                    """ % locals(), locals())
+                    """ % locals(), lapExecuteBindings)
 
                     for a in cur.fetchall():
                         bestServerLaps[a[0]] = a[1]
@@ -794,6 +799,8 @@ class GenericBackend(DbSchemata):
                         fastestLap = min(bestServerLaps.values())
                     proft = prof("ls get best server laps", proft)
 
+                lapExecuteBindings = locals().copy()
+                lapExecuteBindings.update(lapBindings)
                 cur.execute("""
                     WITH BestLapIds AS (
                               SELECT MAX(Lap.LapId) AS LapId, MAX(NumLaps) AS NumLaps FROM
@@ -819,7 +826,7 @@ class GenericBackend(DbSchemata):
                            SectorTime6, SectorTime7, SectorTime8, SectorTime9
                     FROM BestLapIds JOIN LapTimes ON (BestLapIds.LapId = LapTimes.LapId)
                     ORDER BY LapTime
-                """ % locals(),locals())
+                """ % locals(), lapExecuteBindings)
                 proft = prof("ls lap stat table", proft)
 
                 desc = cur.description
@@ -869,7 +876,9 @@ class GenericBackend(DbSchemata):
                 if mode == 'top-extended':
                     for r in laps:
                         lapId = r['id']
-                        a = cur.execute("SELECT Cuts, CollisionsCar, CollisionsEnv, GripLevel, Ballast, TyreCompound FROM Lap NATURAL JOIN TyreCompounds WHERE LapId=:lapId", locals()).fetchone()
+                        lapExecuteBindings = locals().copy()
+                        lapExecuteBindings.update(lapBindings)
+                        a = cur.execute("SELECT Cuts, CollisionsCar, CollisionsEnv, GripLevel, Ballast, TyreCompound FROM Lap NATURAL JOIN TyreCompounds WHERE LapId=:lapId", lapExecuteBindings).fetchone()
                         if a is None: a = [None]*6
                         r['cuts'] = a[0]
                         r['collcar'] = a[1]
@@ -918,12 +927,13 @@ class GenericBackend(DbSchemata):
     def sessionStats(self, limit, tracks, sessionTypes, ego_guid, minSessionStartTime, minNumPlayers, multiplayer, minNumLaps = None):
         with self.db:
             c = self.db.cursor()
+            sessionBindings = {}
 
             if type(sessionTypes) == type(""): sessionTypes = [sessionTypes]
             if sessionTypes is None:
                 sessionTypeCond = ""
             else:
-                sessionTypeValues = valueListToDict(sessionTypes, 'session_type_selected', locals())
+                sessionTypeValues = valueListToDict(sessionTypes, 'session_type_selected', sessionBindings)
                 sessionTypeCond = "AND SessionType IN (%s)" % sessionTypeValues
 
             if type(tracks) == type(""): tracks = [tracks]
@@ -931,14 +941,14 @@ class GenericBackend(DbSchemata):
                 trackSelection = "SELECT TrackId FROM Tracks"
                 trackWhereStmt = ""
             else:
-                trackValues = valueListToDict(tracks, 'tracks_selected', locals())
+                trackValues = valueListToDict(tracks, 'tracks_selected', sessionBindings)
                 trackSelection = "SELECT TrackId FROM Tracks WHERE Track IN (%s)" % trackValues
                 trackWhereStmt = "WHERE SelectedSessions.TrackId IN (SELECT * FROM SelectedTrackIds)"
 
             if multiplayer is None or (0 in multiplayer and 1 in multiplayer):
                 mpCondition = ""
             else:
-                mpValues = valueListToDict(multiplayer, 'mp_selected', locals())
+                mpValues = valueListToDict(multiplayer, 'mp_selected', sessionBindings)
                 mpCondition = "AND Multiplayer IN (%s)" % mpValues
 
             if minNumLaps is None:
@@ -1011,7 +1021,9 @@ class GenericBackend(DbSchemata):
             limitNum = limit[1]
             limitOffset -= 1
 
-            count = c.execute("SELECT COUNT(*) FROM (%s) AS TMP" % stmt, locals()).fetchone()[0]
+            sessionExecuteBindings = locals().copy()
+            sessionExecuteBindings.update(sessionBindings)
+            count = c.execute("SELECT COUNT(*) FROM (%s) AS TMP" % stmt, sessionExecuteBindings).fetchone()[0]
             if limitOffset > 0:
                 if count < limitOffset + limitNum:
                     limitOffset = count-limitNum
@@ -1019,7 +1031,9 @@ class GenericBackend(DbSchemata):
 
             stmt += "LIMIT :limitNum OFFSET :limitOffset"
 
-            ans = c.execute(stmt, locals()).fetchall()
+            sessionExecuteBindings = locals().copy()
+            sessionExecuteBindings.update(sessionBindings)
+            ans = c.execute(stmt, sessionExecuteBindings).fetchall()
 
             trackMapping = self.trackMapping(c)
 
