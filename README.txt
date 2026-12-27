@@ -52,7 +52,7 @@ apt install python3-pip
 apt install python3-bottle
 apt install python3-psycopg2
 apt install python3-dateutil
-apt install python3-simplejso
+apt install python3-simplejson
 apt install python3-pygal
 apt install python3-cherrypy3
 apt install python3-apsw
